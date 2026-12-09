@@ -55,7 +55,7 @@ pub const fn ascii_to_sixbit(c: u8) -> u8 {
 ///
 /// Trailing `@` padding and spaces (as used by the AIS six-bit text
 /// convention) are trimmed by [`FixedStr::as_str`].
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct FixedStr<const N: usize> {
     buf: [u8; N],
     len: usize,
@@ -101,6 +101,13 @@ impl<const N: usize> core::fmt::Display for FixedStr<N> {
 ///
 /// Only used by message-type unit tests to build sample field values without
 /// hand-counting padding characters in byte-string literals.
+// debug shows the text, not the raw buffer
+impl<const N: usize> core::fmt::Debug for FixedStr<N> {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_tuple("FixedStr").field(&self.as_str()).finish()
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn test_padded<const N: usize>(s: &str) -> FixedStr<N> {
     let mut buf = [b'@'; N];
