@@ -1,6 +1,7 @@
 [workspace]
 resolver = "2"
 members = ["crates/aivdm", "crates/aivdm-cli", "crates/aivdm-ffi"]
+exclude = ["fuzz"]
 
 [workspace.package]
 version = "0.3.0"
