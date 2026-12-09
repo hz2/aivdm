@@ -1,6 +1,5 @@
 # aivdm
 
-[![CI](https://github.com/hz2/aivdm/actions/workflows/ci.yml/badge.svg)](https://github.com/hz2/aivdm/actions/workflows/ci.yml)
 [![crates.io](https://img.shields.io/crates/v/aivdm.svg)](https://crates.io/crates/aivdm)
 [![docs.rs](https://img.shields.io/docsrs/aivdm)](https://docs.rs/aivdm)
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -137,12 +136,32 @@ nix build           # aivdm-cli (default package)
 nix build .#aivdm-ffi
 ```
 
-CI runs the identical `nix flake check -L`, so there is one source of truth
-for what "passing" means, locally and in GitHub Actions.
+`nix flake check -L` is the whole gate: it runs on our own machines before
+every release, and there is no hosted CI.
 
 Without Nix, a standard `cargo build` / `cargo test` from the workspace root
 also works with a recent stable Rust toolchain (edition 2024, MSRV tracked
 in `Cargo.toml`).
+
+## Fuzzing
+
+`fuzz/` holds [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) targets
+that feed arbitrary bytes to the decoders, including targets that skip the
+checksum so random inputs reach the message decoders instead of failing the
+CRC. Last run 2026-12-09, five minutes per target, no crashes:
+
+| target | input | runs |
+| --- | --- | --- |
+| `decode_payload` | armored payload, no checksum in the way | 18,804,544 |
+| `decode_line` | whole NMEA line | 34,463,290 |
+
+```sh
+nix develop .#fuzz -c sh -c 'cd fuzz && cargo fuzz run decode_payload'
+```
+
+This is testing, not proof. Kani below proves the bit layer; a proof that
+the whole decoder never panics is tracked in
+[#7](https://github.com/hz2/aivdm/issues/7).
 
 ## Formal verification
 

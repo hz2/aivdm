@@ -1,0 +1,26 @@
+[package]
+name = "aivdm-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+aivdm = { path = "../crates/aivdm" }
+
+[[bin]]
+name = "decode_payload"
+path = "fuzz_targets/decode_payload.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "decode_line"
+path = "fuzz_targets/decode_line.rs"
+test = false
+doc = false
+bench = false
