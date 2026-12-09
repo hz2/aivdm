@@ -1,0 +1,16 @@
+[package]
+name = "aivdm-demo"
+version = "0.0.0"
+publish = false
+edition = "2024"
+description = "Browser demo: decodes one input with aivdm compiled to WebAssembly"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+aivdm = { path = "../crates/aivdm" }
+
+[profile.release]
+opt-level = "s"
+lto = true

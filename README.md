@@ -23,6 +23,10 @@ Identification System) messages, per **ITU-R M.1371**, as carried over NMEA
   C or any language with a C FFI, with a CI-checked header and a linked,
   running smoke test.
 
+**Try it in your browser:** [hz2.github.io/aivdm](https://hz2.github.io/aivdm/):
+paste a AIS (ship and aircraft position) message and it is decoded locally by this crate compiled to
+WebAssembly. The page source and build script are in [`demo/`](demo).
+
 ## Crates
 
 | Crate | Description |
