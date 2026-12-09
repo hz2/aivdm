@@ -40,7 +40,34 @@ pub extern "C" fn output_ptr() -> *const u8 {
 
 fn render(line: &str) -> String {
     match aivdm::decode_line(line) {
-        Ok(msg) => format!("{msg:#?}"),
+        Ok(msg) => format!("{}\n--- decoded fields ---\n{msg:#?}", summary(&msg)),
         Err(e) => format!("error: {e}"),
     }
+}
+
+// one plain-language line per message, in everyday units
+fn summary(msg: &aivdm::AisMessage) -> String {
+    let mut parts = vec![format!("type {}, MMSI {}", msg.message_type(), msg.mmsi())];
+    if let Some(p) = msg.position() {
+        let ns = if p.latitude < 0.0 { 'S' } else { 'N' };
+        let ew = if p.longitude < 0.0 { 'W' } else { 'E' };
+        parts.push(format!(
+            "position {:.5} {ns}, {:.5} {ew}",
+            p.latitude.abs(),
+            p.longitude.abs()
+        ));
+    }
+    if let Some(s) = msg.sog_knots() {
+        parts.push(format!("speed {s:.1} kt"));
+    }
+    if let Some(c) = msg.cog_degrees() {
+        parts.push(format!("course {c:.1} deg"));
+    }
+    if let Some(h) = msg.heading_degrees() {
+        parts.push(format!("heading {h} deg"));
+    }
+    if let Some(n) = msg.navigation_status() {
+        parts.push(format!("status {n:?}"));
+    }
+    parts.join("\n")
 }
