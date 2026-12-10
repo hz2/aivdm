@@ -310,3 +310,30 @@ mod tests {
         assert_eq!(msg.mmsi().raw(), 366_053_209);
     }
 }
+
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    // largest armored payload the proof covers: 168 bits, the full length of
+    // message types 1 to 4, 9, 11 and 18
+    const MAX_CHARS: usize = 28;
+
+    // decode_payload never panics for any payload up to MAX_CHARS and any
+    // fill_bits; BitReader::read_u64 is replaced by its verified contract
+    #[kani::proof]
+    #[kani::stub_verified(bits::BitReader::read_u64)]
+    #[kani::unwind(30)]
+    fn decode_payload_never_panics() {
+        let buf: [u8; MAX_CHARS] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= MAX_CHARS);
+        let fill_bits: u8 = kani::any();
+        let res = decode_payload(&buf[..len], fill_bits);
+        kani::cover!(matches!(res, Ok(AisMessage::PositionReportClassA(_))));
+        kani::cover!(matches!(res, Ok(AisMessage::PositionReportClassB(_))));
+        kani::cover!(matches!(res, Ok(AisMessage::BaseStationReport(_))));
+        kani::cover!(matches!(res, Ok(AisMessage::SarAircraftPositionReport(_))));
+        kani::cover!(res.is_err());
+    }
+}

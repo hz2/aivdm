@@ -99,6 +99,21 @@ impl<'a> BitReader<'a> {
     /// # Errors
     /// Returns [`BitError::OutOfRange`] if `nbits` is `0` or greater than `64`,
     /// or [`BitError::UnexpectedEof`] if not enough bits remain.
+    // contract used by the whole-decoder proof (see README, formal verification)
+    #[cfg_attr(kani, kani::requires(self.invariant()))]
+    #[cfg_attr(kani, kani::modifies(&mut self.bit_pos))]
+    #[cfg_attr(kani, kani::ensures(|r| self.invariant() && match r {
+        Ok(v) => (1..=64).contains(&nbits)
+            && self.bit_pos == old(self.bit_pos) + nbits as usize
+            && (nbits == 64 || *v < (1u64 << nbits)),
+        Err(BitError::OutOfRange { .. }) =>
+            !(1..=64).contains(&nbits) && self.bit_pos == old(self.bit_pos),
+        Err(BitError::UnexpectedEof) =>
+            (1..=64).contains(&nbits)
+            && old(self.bit_pos) + nbits as usize > self.bit_len
+            && self.bit_pos == old(self.bit_pos),
+        Err(_) => false,
+    }))]
     pub fn read_u64(&mut self, nbits: u32) -> Result<u64, BitError> {
         if nbits == 0 || nbits > 64 {
             return Err(BitError::OutOfRange { field: "read_u64" });
@@ -196,6 +211,12 @@ impl<'a> BitReader<'a> {
         Ok(FixedStr::from_raw(buf, nchars))
     }
 
+    /// Struct invariant every method relies on (indexing stays in bounds).
+    #[cfg(kani)]
+    fn invariant(&self) -> bool {
+        self.bit_pos <= self.bit_len && self.bit_len <= self.data.len() * 6
+    }
+
     /// Value of bit `i` (0 = first bit of the payload), MSB-first within each
     /// six-bit armor character.
     const fn get_bit(&self, i: usize) -> u8 {
@@ -227,6 +248,19 @@ mod kani_proofs {
         let fill_bits: u8 = kani::any();
         let nbits: u32 = kani::any();
         let mut r = BitReader::new(&data, fill_bits);
+        let _ = r.read_u64(nbits);
+    }
+
+    // proves the read_u64 contract; the decoder proof replaces read_u64 by it
+    #[kani::proof_for_contract(BitReader::read_u64)]
+    #[kani::unwind(66)]
+    fn read_u64_contract() {
+        let data: [u8; 12] = kani::any();
+        let fill_bits: u8 = kani::any();
+        let nbits: u32 = kani::any();
+        let mut r = BitReader::new(&data, fill_bits);
+        r.bit_pos = kani::any();
+        kani::assume(r.invariant());
         let _ = r.read_u64(nbits);
     }
 
