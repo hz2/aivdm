@@ -202,3 +202,15 @@ impl From<MessageError> for AisError {
         Self::Message(e)
     }
 }
+
+// lets kani havoc a read result when the verified read_u64 contract is used
+#[cfg(kani)]
+impl kani::Arbitrary for BitError {
+    fn any() -> Self {
+        match kani::any::<u8>() % 3 {
+            0 => Self::UnexpectedEof,
+            1 => Self::OutOfRange { field: "kani" },
+            _ => Self::BufferFull,
+        }
+    }
+}

@@ -20,8 +20,8 @@ Identification System) messages, per **ITU-R M.1371**, as carried over NMEA
 - **`#![forbid(unsafe_code)]`.** AIS messages are small (well under 1100
   bits); there's no meaningful performance case for unsafe here.
 - **A C FFI** ([`aivdm-ffi`](crates/aivdm-ffi)) for calling the decoder from
-  C or any language with a C FFI, with a CI-checked header and a linked,
-  running smoke test.
+  C or any language with a C FFI, with a header that `nix flake check` diffs
+  against the source and a linked, running smoke test.
 
 **Try it in your browser:** [hz2.github.io/aivdm](https://hz2.github.io/aivdm/):
 paste a AIS (ship and aircraft position) message and it is decoded locally by this crate compiled to
@@ -180,6 +180,13 @@ Rust. Where the test suite samples inputs, these harnesses (gated behind
 - Writing a value and reading it back recovers the original value exactly,
   for every bit width `1..=64`, including two's-complement sign extension.
 - The six-bit NMEA armor alphabet round-trips exactly over all 64 values.
+- `BitReader::read_u64` meets a function contract, checked for every
+  reader state over a 12-byte buffer: an `Ok` value fits in the requested
+  width and advances the position by exactly that many bits, and an error
+  leaves the position unchanged. This is the first step toward proving the
+  whole decoder panic-free (tracked in
+  [#7](https://github.com/hz2/aivdm/issues/7)): that proof will use the
+  contract in place of the reader's bit loop.
 
 Kani requires its own toolchain download (a pinned nightly + CBMC), which
 needs network access and isn't run inside the hermetic Nix sandbox, so it's
@@ -188,7 +195,7 @@ a manual step rather than part of `nix flake check`:
 ```sh
 cargo install --locked kani-verifier
 cargo kani setup
-cargo kani -p aivdm
+cargo kani -p aivdm -Z function-contracts
 ```
 
 ## License
