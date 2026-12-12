@@ -153,6 +153,35 @@ fn append_fixed_str(base: FixedStr<34>, extension: &FixedStr<14>) -> FixedStr<34
     FixedStr::from_raw(buf, base_bytes.len() + ext_bytes.len())
 }
 
+#[cfg(kani)]
+mod kani_proofs {
+    use super::*;
+
+    // the name extension joins two strings through `str::from_utf8`, which
+    // exhausts memory, so it is stubbed out here and left unproved
+    fn append_stub(base: FixedStr<34>, _extension: &FixedStr<14>) -> FixedStr<34> {
+        base
+    }
+
+    // 46 chars are needed for an Ok result; that bound ran out of memory, so
+    // this stops after the name and first fields and only errors are reachable
+    #[kani::proof]
+    #[kani::unwind(31)]
+    #[kani::stub(append_fixed_str, append_stub)]
+    #[kani::stub_verified(BitReader::read_u64)]
+    fn aid_to_navigation_decode_never_panics() {
+        let buf: [u8; 28] = kani::any();
+        let len: usize = kani::any();
+        kani::assume(len <= 28);
+        let fill_bits: u8 = kani::any();
+        let mut r = BitReader::new(&buf[..len], fill_bits);
+        if r.skip(6).is_ok() {
+            let result = AidToNavigationReport::decode(&mut r);
+            kani::cover!(matches!(result, Err(MessageError::Bit(_))));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

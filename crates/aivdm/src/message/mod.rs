@@ -352,3 +352,6 @@ impl AisMessage {
         }
     }
 }
+
+#[cfg(kani)]
+mod proofs;

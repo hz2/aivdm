@@ -69,16 +69,21 @@ impl<'a> Sentence<'a> {
         let line = line.trim();
         // scan forward to the NMEA start character so callers do not need to
         // pre-strip any leading bytes that some receivers emit before `!`/`$`
-        let line = line
-            .bytes()
-            .position(|b| b == b'!' || b == b'$')
+        // byte loops instead of iterators and char patterns: those blow up under Kani
+        let line = position_of(line.as_bytes(), |b| b == b'!' || b == b'$')
             .and_then(|pos| line.get(pos..))
             .unwrap_or(line);
-        let body = line
-            .strip_prefix('!')
-            .or_else(|| line.strip_prefix('$'))
+        let (&start, rest) = line
+            .as_bytes()
+            .split_first()
             .ok_or(NmeaError::MalformedSentence)?;
-        let (body, after_star) = body.split_once('*').ok_or(NmeaError::MalformedSentence)?;
+        if start != b'!' && start != b'$' {
+            return Err(NmeaError::MalformedSentence);
+        }
+        let star = position_of(rest, |b| b == b'*').ok_or(NmeaError::MalformedSentence)?;
+        // the start character and `*` are ASCII, so these are char boundaries
+        let body = line.get(1..=star).ok_or(NmeaError::MalformedSentence)?;
+        let after_star = line.get(star + 2..).ok_or(NmeaError::MalformedSentence)?;
         // The checksum is always exactly 2 hex digits; some real-world feeds
         // (e.g. aggregators like rasHub) append extra comma-separated
         // metadata (source station, timestamp) after it, which we ignore.
@@ -91,11 +96,11 @@ impl<'a> Sentence<'a> {
             return Err(NmeaError::ChecksumMismatch { expected, actual });
         }
 
-        let mut fields = body.split(',');
+        let mut fields = Fields { rest: Some(body) };
         let formatter = fields.next().ok_or(NmeaError::FieldCountMismatch)?;
-        let is_own_ship = if formatter.ends_with("VDO") {
+        let is_own_ship = if formatter.as_bytes().ends_with(b"VDO") {
             true
-        } else if formatter.ends_with("VDM") {
+        } else if formatter.as_bytes().ends_with(b"VDM") {
             false
         } else {
             return Err(NmeaError::UnsupportedFormatter);
@@ -187,6 +192,39 @@ impl<'a> Sentence<'a> {
         push_hex_byte(buf, &mut pos, checksum)?;
 
         Ok(&buf[..pos])
+    }
+}
+
+/// Index of the first byte of `haystack` that satisfies `matches`.
+fn position_of(haystack: &[u8], matches: impl Fn(u8) -> bool) -> Option<usize> {
+    let mut i = 0;
+    while i < haystack.len() {
+        if matches(haystack[i]) {
+            return Some(i);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Comma-separated fields, the same sequence `str::split(',')` yields.
+struct Fields<'a> {
+    rest: Option<&'a str>,
+}
+
+impl<'a> Iterator for Fields<'a> {
+    type Item = &'a str;
+
+    fn next(&mut self) -> Option<&'a str> {
+        let rest = self.rest.take()?;
+        match position_of(rest.as_bytes(), |b| b == b',') {
+            Some(i) => {
+                // `,` is ASCII, so both sides are char boundaries
+                self.rest = rest.get(i + 1..);
+                rest.get(..i)
+            }
+            None => Some(rest),
+        }
     }
 }
 

@@ -204,9 +204,12 @@ impl<'a> BitReader<'a> {
             });
         }
         let mut buf = [0u8; N];
-        for slot in buf.iter_mut().take(nchars) {
+        // indexed loop: iterator adapters blow up under contract checking
+        let mut i = 0;
+        while i < nchars {
             let sixbit = self.read_u8(6)?;
-            *slot = crate::string::sixbit_to_ascii(sixbit);
+            buf[i] = crate::string::sixbit_to_ascii(sixbit);
+            i += 1;
         }
         Ok(FixedStr::from_raw(buf, nchars))
     }
