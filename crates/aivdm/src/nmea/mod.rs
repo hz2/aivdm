@@ -7,3 +7,6 @@ mod sentence;
 
 pub use fragment::{CompleteMessage, FragmentAssembler};
 pub use sentence::{Channel, Sentence};
+
+#[cfg(kani)]
+mod proofs;

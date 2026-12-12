@@ -182,6 +182,9 @@ impl<const N: usize> LineDecoder<N> {
     }
 }
 
+#[cfg(kani)]
+mod proofs;
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -163,40 +163,114 @@ CRC. Last run 2026-12-09, five minutes per target, no crashes:
 nix develop .#fuzz -c sh -c 'cd fuzz && cargo fuzz run decode_payload'
 ```
 
-This is testing, not proof. Kani below proves the bit layer; a proof that
-the whole decoder never panics is tracked in
-[#7](https://github.com/hz2/aivdm/issues/7).
+This is testing, not proof. Kani below proves the bit layer, each message
+decoder and parts of the sentence parser; a single proof over the whole
+decoder does not fit in memory (see the gaps listed there).
 
 ## Formal verification
 
-The bit-level codec (`src/bits/`) is proven, not just tested, using
-[Kani](https://github.com/model-checking/kani), a bounded model checker for
-Rust. Where the test suite samples inputs, these harnesses (gated behind
-`#[cfg(kani)]`, so they add nothing to normal builds) prove properties over
-*every* input in a bounded space:
+The decoder is checked with [Kani](https://github.com/model-checking/kani), a
+bounded model checker for Rust. Where the test suite samples inputs, these
+harnesses (gated behind `#[cfg(kani)]`, so they add nothing to normal builds)
+prove properties over every input in a stated bound.
 
-- `BitReader`/`BitWriter` never panic, for any input, including malformed
-  `nbits`/buffer combinations a caller isn't supposed to pass.
-- Writing a value and reading it back recovers the original value exactly,
-  for every bit width `1..=64`, including two's-complement sign extension.
-- The six-bit NMEA armor alphabet round-trips exactly over all 64 values.
-- `BitReader::read_u64` meets a function contract, checked for every
-  reader state over a 12-byte buffer: an `Ok` value fits in the requested
-  width and advances the position by exactly that many bits, and an error
-  leaves the position unchanged. This is the first step toward proving the
-  whole decoder panic-free (tracked in
-  [#7](https://github.com/hz2/aivdm/issues/7)): that proof will use the
-  contract in place of the reader's bit loop.
+A direct proof over the whole decoder did not finish: unrolling the bit
+reader's per-bit loop at every field read blows up
+([#7](https://github.com/hz2/aivdm/issues/7)). So `BitReader::read_u64` has a
+Kani function contract that is verified once, and the decoder proofs use
+`#[kani::stub_verified]` to call that contract instead of the loop:
+
+- an `Ok` value fits in the requested width;
+- the position advances by exactly `nbits` on `Ok`;
+- the position is unchanged on an error, and the position stays inside the
+  data.
+
+What is proved. Each harness is run on its own; times are one run on a laptop
+under a 3 GB cap.
+
+| harness | claim | bound | time |
+| --- | --- | --- | --- |
+| `bits::reader::kani_proofs::read_u64_contract` | the `read_u64` contract holds | 12-byte buffer, any reader state, any `nbits` | 18s |
+| `bits::reader::kani_proofs::read_u64_never_panics` | `read_u64` never panics | 4-byte buffer | 1s |
+| `bits::reader::kani_proofs::read_i64_never_panics` | `read_i64` never panics | 4-byte buffer | 2s |
+| `bits::kani_proofs::write_read_u64_roundtrip` | write then read recovers the value | every width `1..=64` | 18s |
+| `bits::kani_proofs::write_read_signed_roundtrip` | same, signed | every width `1..=64` | 23s |
+| `string::kani_proofs::armor_roundtrip` | six-bit armor alphabet round-trips | all 64 values | 2s |
+| `message::proofs::<type>_decode` | each message decoder never panics (22 harnesses, listed below) | payloads up to the length in the next column, symbolic length and fill bits | 3s to 54s each |
+| `message::types::aid_to_navigation::kani_proofs::aid_to_navigation_decode_never_panics` | type 21 decode never panics | payloads up to 28 chars | 34s |
+| `nmea::proofs::valid_sentence_parses` | a valid sentence parses with the right fields | one literal line | 6s |
+| `nmea::proofs::wrong_checksum_is_a_mismatch` | a bad checksum is reported as a mismatch | one literal line | 4s |
+| `nmea::proofs::{missing_start,missing_checksum_marker,short_checksum,empty_line}_is_malformed` | a malformed sentence is rejected | one literal line each | 3s each |
+| `proofs::valid_payload_decodes_ok` | a real type 1 payload decodes `Ok` to the expected message | 28 chars, no stubs | 9s |
+| `proofs::wrong_checksum_line_is_rejected` | `decode_line` rejects a bad checksum | one literal line | 5s |
+| `proofs::malformed_line_is_rejected` | `decode_line` rejects a line with no start character | one literal line | 9s |
+
+The message decoder harnesses (`message::proofs`) and the payload bound each
+uses, in armored characters: `position_report_a_decode` 28,
+`base_station_decode` 28, `static_voyage_decode` 71,
+`binary_addressed_decode` 40, `acknowledge_decode` 28,
+`binary_broadcast_decode` 40, `sar_aircraft_decode` 28,
+`utc_inquiry_decode` 12, `safety_addressed_decode` 40,
+`safety_broadcast_decode` 40, `interrogation_decode` 27,
+`assignment_command_decode` 24, `dgnss_broadcast_decode` 40,
+`position_report_b_decode` 28, `position_report_b_ext_decode` 52,
+`data_link_decode` 27, `channel_management_decode` 28,
+`group_assignment_decode` 27, `static_data_report_decode` 28,
+`single_slot_binary_decode` 40, `multi_slot_binary_decode` 40,
+`long_range_decode` 16. For the fixed-length types the bound is the full
+message length, so those proofs reach both `Ok` and a bit error. The binary
+and text types (6, 8, 12, 14, 17, 25, 26) can be much longer on the wire, up
+to about 1008 bits; they are proved only up to 40 chars (240 bits), not their
+maximum length.
+
+Each decoder harness carries `kani::cover!` checks, so it is shown
+non-vacuous: both an `Ok` result and a bit error are reachable.
+
+Not covered:
+
+- The whole decoder as one proof, and the type dispatch in
+  `AisMessage::decode`. A harness over `decode_payload` with every decoder
+  inlined ran out of 3 GB even at 4 payload characters, so the decoders are
+  proved one at a time and the dispatch `match` is not. The glue
+  (`decode_line` calling `Sentence::parse` then `decode_payload`) is covered
+  by the tests, the fuzz targets and the literal-line proofs above only.
+- Sentence parsing for arbitrary input. `str::trim` and `str::from_utf8`
+  over unconstrained bytes exhaust 3 GB or run past 15 minutes, so the
+  sentence harnesses use literal lines. That is a handful of cases, not a
+  proof over all lines. To close this gap, give `Sentence::parse` a byte
+  entry point so no `&str` has to be built from symbolic bytes.
+- Type 21 (aid to navigation) is proved only up to 28 chars, which reaches
+  the name and not the end of the message, so no `Ok` result is reached; its
+  name extension (`append_fixed_str`, which goes through `str::from_utf8`)
+  is stubbed out and not proved. A 46-char bound ran out of memory.
+- The `read_u64` contract is verified over a 12-byte buffer, yet the decoder
+  proofs stub it for longer payloads (up to 71 chars). The contract is stated
+  for any reader state, and its body has no data-dependent size, but the
+  proof does not show it past 12 bytes.
+- `BitReader::read_sixbit_ascii` was rewritten from `iter_mut().take(n)` to
+  an indexed `while` loop, and `Sentence::parse` now scans bytes instead of
+  using `strip_prefix`, `split_once` and `split`; iterator adapters and char
+  patterns do not verify in a usable time. Behaviour is unchanged and the
+  tests pass.
+- Panic freedom, contracts and the listed round trips only. Decoded values
+  are not checked against ITU-R M.1371; the tests and the real-world corpus
+  do that.
 
 Kani requires its own toolchain download (a pinned nightly + CBMC), which
 needs network access and isn't run inside the hermetic Nix sandbox, so it's
-a manual step rather than part of `nix flake check`:
+a manual step rather than part of `nix flake check`. The workspace
+`Cargo.toml` enables the unstable `function-contracts` and `stubbing`
+features, so a plain `cargo kani` picks them up. Run one harness at a time
+under a memory cap:
 
 ```sh
 cargo install --locked kani-verifier
 cargo kani setup
-cargo kani -p aivdm -Z function-contracts
+systemd-run --user --scope -p MemoryMax=3G -p MemorySwapMax=0 \
+  cargo kani -p aivdm --harness read_u64_contract
 ```
+
+Replace `read_u64_contract` with any harness name from the tables above.
 
 ## License
 
